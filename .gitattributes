@@ -1,0 +1,7 @@
+# Normalise line endings so the repo does not churn between Windows and CI.
+* text=auto eol=lf
+
+# Keep the lockfile and images byte-identical.
+package-lock.json -text
+*.png binary
+*.ico binary

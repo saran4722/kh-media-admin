@@ -1,0 +1,22 @@
+{
+  "name": "kh-media-admin",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Mobile web admin that mints KH Media Studio $10 lifetime licence keys",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start"
+  },
+  "dependencies": {
+    "next": "16.4.6",
+    "react": "19.3.0",
+    "react-dom": "19.3.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "@types/react": "^19.0.2",
+    "@types/react-dom": "^19.0.2",
+    "typescript": "5.9.3"
+  }
+}
