@@ -1,32 +1,39 @@
 "use client";
 
 /**
- * Phone-first key admin.
+ * Phone-first key admin — the same dashboard as KH Media Studio's local
+ * /admin page, rebuilt for one thumb: four stat cards, the full generate form
+ * (package, duration, how many, customer, device ID, "no device ID"), and the
+ * newly generated panel with copy buttons.
  *
- * One screen, top to bottom: the password gate, the device id, one big Generate
- * button, then the key with its copy buttons. Everything fits a 360px-wide
- * phone and every target is at least 44px tall, so it works one-handed while
- * away from the laptop.
- *
- * The page never holds a secret: the password is checked by /api/issue, and the
- * Ed25519 signing key lives only in the server environment.
+ * Everything is stateless on the server. A key is signed and returned; the app
+ * activates it offline. The counters and the history below therefore describe
+ * *this browser* — no database, so they do not follow you to another phone.
  */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { DURATION_OPTIONS } from "@/lib/license";
 
 type IssuedKey = {
   key: string;
   hwid: string;
-  note: string;
-  message: string;
+  kind: string;
+  duration: string;
+};
+
+type Batch = {
   at: number;
+  customer: string;
+  hwid: string;
+  duration: string;
+  keys: IssuedKey[];
+  message: string;
 };
 
 const PASSWORD_STORAGE = "khm-admin-password";
 const HISTORY_STORAGE = "khm-admin-history";
-const HISTORY_MAX = 8;
+const HISTORY_MAX = 40;
 
-/** Anything that is 12 HWID symbols, whatever the user typed around them. */
 function formatHwid(raw: string): string {
   const digits = raw
     .toUpperCase()
@@ -47,7 +54,6 @@ async function copyText(value: string): Promise<boolean> {
     await navigator.clipboard.writeText(value);
     return true;
   } catch {
-    // Old browsers / refused permissions: fall back to a hidden textarea.
     try {
       const area = document.createElement("textarea");
       area.value = value;
@@ -68,20 +74,23 @@ export default function AdminPage() {
   const [password, setPassword] = useState("");
   const [unlocked, setUnlocked] = useState(false);
   const [hwidDigits, setHwidDigits] = useState("");
-  const [note, setNote] = useState("");
+  const [deviceFree, setDeviceFree] = useState(false);
+  const [duration, setDuration] = useState<string>(DURATION_OPTIONS[0].token);
+  const [customDuration, setCustomDuration] = useState("");
+  const [count, setCount] = useState(1);
+  const [customer, setCustomer] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [status, setStatus] = useState("");
-  const [result, setResult] = useState<IssuedKey | null>(null);
-  const [history, setHistory] = useState<IssuedKey[]>([]);
-  const [copied, setCopied] = useState<"" | "key" | "message" | "hwid">("");
+  const [notice, setNotice] = useState("");
+  const [batch, setBatch] = useState<Batch | null>(null);
+  const [history, setHistory] = useState<Batch[]>([]);
+  const [copied, setCopied] = useState("");
 
+  const kind = duration === "custom" ? customDuration.trim().toLowerCase() : duration;
   const hwid = useMemo(() => fullHwid(hwidDigits), [hwidDigits]);
-  // `fullHwid` returns "" unless the 12 symbols are complete, so a truthy
-  // value is exactly "a usable device id".
-  const canGenerate = Boolean(hwid) && !busy;
+  const deviceOk = deviceFree || Boolean(hwid);
+  const canGenerate = deviceOk && Boolean(kind) && !busy;
 
-  // Restore the password and the recent list on this phone.
   useEffect(() => {
     try {
       const saved = sessionStorage.getItem(PASSWORD_STORAGE) || "";
@@ -91,42 +100,59 @@ export default function AdminPage() {
       }
       const raw = localStorage.getItem(HISTORY_STORAGE);
       if (raw) {
-        const parsed = JSON.parse(raw) as IssuedKey[];
-        if (Array.isArray(parsed)) setHistory(parsed.slice(0, HISTORY_MAX));
+        const parsed = JSON.parse(raw) as Batch[];
+        if (Array.isArray(parsed)) setHistory(parsed);
       }
     } catch {
       /* private mode: start empty */
     }
   }, []);
 
-  const remember = useCallback((entry: IssuedKey) => {
+  const remember = useCallback((entry: Batch) => {
     setHistory((current) => {
       const next = [entry, ...current].slice(0, HISTORY_MAX);
       try {
         localStorage.setItem(HISTORY_STORAGE, JSON.stringify(next));
       } catch {
-        /* storage full/blocked: the current key is still on screen */
+        /* storage full/blocked */
       }
       return next;
     });
   }, []);
 
-  const flashCopied = (what: "key" | "message" | "hwid") => {
+  const flash = (what: string) => {
     setCopied(what);
     window.setTimeout(() => setCopied(""), 1600);
   };
+
+  const stats = useMemo(() => {
+    const keys = history.flatMap((entry) => entry.keys);
+    return {
+      total: keys.length,
+      lifetime: keys.filter((entry) => entry.kind === "unlimited").length,
+      bound: keys.filter((entry) => entry.hwid).length,
+      free: keys.filter((entry) => !entry.hwid).length,
+    };
+  }, [history]);
 
   const generate = async () => {
     if (!canGenerate) return;
     setBusy(true);
     setError("");
-    setStatus("");
-    setResult(null);
+    setNotice("");
+    setBatch(null);
     try {
       const response = await fetch("/api/issue", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ password, hwid, note: note.trim() }),
+        body: JSON.stringify({
+          password,
+          hwid,
+          noDeviceId: deviceFree,
+          kind,
+          count,
+          customer: customer.trim(),
+        }),
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok || !data?.ok) {
@@ -145,16 +171,19 @@ export default function AdminPage() {
         }
         return;
       }
-      const entry: IssuedKey = {
-        key: data.key,
-        hwid: data.hwid,
-        note: data.note || "",
-        message: data.message,
+      const entry: Batch = {
         at: Date.now(),
+        customer: data.customer || "",
+        hwid: data.hwid || "",
+        duration: data.duration,
+        keys: data.keys,
+        message: data.message,
       };
-      setResult(entry);
+      setBatch(entry);
       remember(entry);
-      setStatus("Key generated. Copy it and send it to the customer.");
+      setNotice(
+        `${entry.keys.length} ${entry.keys.length === 1 ? "key" : "keys"} generated · ${entry.duration}. Copy and send.`
+      );
     } catch {
       setError("No connection to the admin server. Check the URL and try again.");
     } finally {
@@ -162,7 +191,7 @@ export default function AdminPage() {
     }
   };
 
-  const submitPassword = async (event: React.FormEvent) => {
+  const unlock = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!password.trim()) {
       setError("Enter the admin password.");
@@ -171,13 +200,10 @@ export default function AdminPage() {
     setBusy(true);
     setError("");
     try {
-      // Reuse the health probe's 401 path: a cheap POST with a dummy device id
-      // would mint nothing, so ask /api/issue with an obviously invalid HWID and
-      // treat "bad-hwid" as "password accepted".
       const response = await fetch("/api/issue", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ password, hwid: "" , note: "" }),
+        body: JSON.stringify({ password, hwid: "", noDeviceId: false, count: 1 }),
       });
       const data = await response.json().catch(() => ({}));
       if (response.status === 401) {
@@ -185,24 +211,21 @@ export default function AdminPage() {
         return;
       }
       if (response.status === 500) {
-        setError(
-          typeof data?.detail === "string" ? data.detail : "The server is not configured yet."
-        );
+        setError(typeof data?.detail === "string" ? data.detail : "The server is not configured yet.");
         return;
       }
+      // 422 = the password passed and the empty device id was refused: unlocked.
       if (response.status !== 422) {
-        setError(
-          typeof data?.detail === "string" ? data.detail : "The server did not answer as expected."
-        );
+        setError(typeof data?.detail === "string" ? data.detail : "Unexpected answer from the server.");
         return;
       }
       try {
         sessionStorage.setItem(PASSWORD_STORAGE, password);
       } catch {
-        /* private mode: unlocked for this page view only */
+        /* private mode */
       }
       setUnlocked(true);
-      setStatus("Signed in.");
+      setNotice("Signed in.");
     } catch {
       setError("No connection to the admin server.");
     } finally {
@@ -212,8 +235,8 @@ export default function AdminPage() {
 
   const lock = () => {
     setUnlocked(false);
-    setResult(null);
-    setStatus("");
+    setBatch(null);
+    setNotice("");
     try {
       sessionStorage.removeItem(PASSWORD_STORAGE);
     } catch {
@@ -221,20 +244,17 @@ export default function AdminPage() {
     }
   };
 
-  return (
-    <main className="shell">
-      <header className="brand">
-        <span className="brand-mark" aria-hidden="true">
-          🔑
-        </span>
-        <div>
-          <h1 className="brand-title">KH Media Studio — Keys</h1>
-          <p className="brand-sub">$10 · Lifetime · $10 ប្រើបានរហូត</p>
-        </div>
-      </header>
-
-      {!unlocked ? (
-        <form className="card" onSubmit={submitPassword}>
+  if (!unlocked) {
+    return (
+      <main className="shell">
+        <header className="brand">
+          <span className="brand-mark" aria-hidden="true">🔑</span>
+          <div>
+            <h1 className="brand-title">KH Media Studio — Admin</h1>
+            <p className="brand-sub">License key generator · បង្កើតកូដអាជ្ញាបណ្ណ</p>
+          </div>
+        </header>
+        <form className="card" onSubmit={unlock}>
           <label className="label" htmlFor="password">
             Admin password <span className="label-km">/ ពាក្យសម្ងាត់</span>
           </label>
@@ -243,14 +263,11 @@ export default function AdminPage() {
             className="input"
             type="password"
             autoComplete="current-password"
-            inputMode="text"
             placeholder="••••••••"
             value={password}
             onChange={(event) => setPassword(event.target.value)}
           />
-          <p className="hint">
-            The password is checked on the server and kept only in this browser tab.
-          </p>
+          <p className="hint">Checked on the server; kept only in this browser tab.</p>
           <div className="row" style={{ marginTop: 12 }}>
             <button className="btn btn-primary" type="submit" disabled={busy}>
               {busy ? "Checking…" : "Unlock"}
@@ -258,198 +275,318 @@ export default function AdminPage() {
           </div>
           {error ? <p className="error" style={{ marginTop: 12 }}>{error}</p> : null}
         </form>
-      ) : (
-        <>
-          <section className="card">
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 }}>
-              <span className="chip">✅ $10 · LIFETIME</span>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={lock}>
-                Lock
-              </button>
-            </div>
+        <p className="footer">License key generation is private.</p>
+      </main>
+    );
+  }
 
-            <label className="label" htmlFor="hwid" style={{ marginTop: 14 }}>
-              Device ID <span className="label-km">/ លេខឧបករណ៍</span>
-            </label>
-            <input
-              id="hwid"
-              className="input input-mono"
-              placeholder="HWID-XXXX-XXXX-XXXX"
-              autoComplete="off"
-              autoCapitalize="characters"
-              autoCorrect="off"
-              spellCheck={false}
-              value={hwidDigits}
-              onChange={(event) => setHwidDigits(formatHwid(event.target.value))}
-            />
-            <div className="row" style={{ marginTop: 10 }}>
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={async () => {
-                  const text = await navigator.clipboard.readText().catch(() => "");
-                  if (text) setHwidDigits(formatHwid(text));
-                }}
-              >
-                📋 Paste
-              </button>
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={() => {
-                  setHwidDigits("");
-                  setNote("");
-                  setResult(null);
-                  setStatus("");
-                  setError("");
-                }}
-              >
-                Clear
-              </button>
-            </div>
-            <p className="hint">
-              {hwid
-                ? `Will be bound to ${hwid}`
-                : "12 symbols, as shown in the app under “Activation required”."}
-            </p>
+  return (
+    <main className="shell">
+      <header className="brand">
+        <span className="brand-mark" aria-hidden="true">🔑</span>
+        <div>
+          <h1 className="brand-title">KH Media Studio — Admin</h1>
+          <p className="brand-sub">License key generator</p>
+        </div>
+        <button type="button" className="btn btn-ghost btn-sm" style={{ marginLeft: "auto" }} onClick={lock}>
+          Lock
+        </button>
+      </header>
 
-            <label className="label" htmlFor="note" style={{ marginTop: 14 }}>
-              Customer note <span className="label-km">/ ឈ្មោះអតិថិជន (optional)</span>
-            </label>
-            <input
-              id="note"
+      <section className="stats" aria-label="Key counters">
+        {[
+          { label: "TOTAL KEYS", value: stats.total, tone: "var(--text)" },
+          { label: "LIFETIME", value: stats.lifetime, tone: "var(--ok)" },
+          { label: "DEVICE-BOUND", value: stats.bound, tone: "var(--accent)" },
+          { label: "UNBOUND", value: stats.free, tone: "var(--warn)" },
+        ].map((stat) => (
+          <div key={stat.label} className="stat">
+            <span className="stat-label">{stat.label}</span>
+            <span className="stat-value" style={{ color: stat.tone }}>{stat.value}</span>
+          </div>
+        ))}
+      </section>
+      <p className="hint" style={{ margin: "-6px 2px 0" }}>
+        Counted from the keys issued in this browser. KH Media Studio activates offline, so no
+        server can know how many were later activated — there is no database here.
+      </p>
+
+      <form
+        className="card"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void generate();
+        }}
+      >
+        <h2 className="section-title">Generate keys / បង្កើតកូដ</h2>
+
+        <label className="label" htmlFor="pkg">Sold package</label>
+        <select id="pkg" className="input" value="lifetime" disabled>
+          <option value="lifetime">$10 — Lifetime access (ACTIVE FOR LIFE)</option>
+        </select>
+
+        <div className="row" style={{ marginTop: 12 }}>
+          <label className="field" style={{ flex: "1 1 60%" }}>
+            <span className="label">Duration</span>
+            <select
               className="input"
-              placeholder="Sokha / Telegram @sokha"
-              autoComplete="off"
-              value={note}
-              onChange={(event) => setNote(event.target.value.slice(0, 60))}
+              value={duration}
+              onChange={(event) => setDuration(event.target.value)}
+            >
+              {DURATION_OPTIONS.map((option) => (
+                <option key={option.token} value={option.token}>
+                  {option.label}
+                </option>
+              ))}
+              <option value="custom">Custom…</option>
+            </select>
+          </label>
+          <label className="field" style={{ flex: "1 1 40%" }}>
+            <span className="label">How many</span>
+            <input
+              className="input"
+              type="number"
+              inputMode="numeric"
+              min={1}
+              max={20}
+              value={count}
+              onChange={(event) =>
+                setCount(Math.max(1, Math.min(20, Number(event.target.value) || 1)))
+              }
             />
+          </label>
+        </div>
 
+        {duration === "custom" ? (
+          <label className="field" style={{ marginTop: 12 }}>
+            <span className="label">Custom duration</span>
+            <input
+              className="input input-mono"
+              value={customDuration}
+              maxLength={12}
+              onChange={(event) => setCustomDuration(event.target.value)}
+              placeholder="10d · 90d · 6m · 2y"
+              spellCheck={false}
+              autoComplete="off"
+            />
+            <span className="hint">Tokens the app understands: 10d, 2w, 6m, 2y.</span>
+          </label>
+        ) : null}
+
+        <label className="label" htmlFor="customer" style={{ marginTop: 12 }}>
+          Customer name <span className="label-km">/ ឈ្មោះអតិថិជន (optional)</span>
+        </label>
+        <input
+          id="customer"
+          className="input"
+          value={customer}
+          maxLength={60}
+          onChange={(event) => setCustomer(event.target.value)}
+          placeholder="Sok Chan / @telegram"
+          autoComplete="off"
+        />
+
+        <label className="label" htmlFor="hwid" style={{ marginTop: 12 }}>
+          Hardware ID (HWID) <span className="label-km">/ លេខឧបករណ៍</span>
+        </label>
+        <input
+          id="hwid"
+          className="input input-mono"
+          value={hwidDigits}
+          maxLength={14}
+          onChange={(event) => setHwidDigits(formatHwid(event.target.value))}
+          placeholder={deviceFree ? "left empty on purpose" : "HWID-XXXX-XXXX-XXXX"}
+          spellCheck={false}
+          autoComplete="off"
+          autoCapitalize="characters"
+          disabled={deviceFree}
+        />
+        <div className="row" style={{ marginTop: 8 }}>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={async () => {
+              const text = await navigator.clipboard.readText().catch(() => "");
+              if (text) setHwidDigits(formatHwid(text));
+            }}
+          >
+            📋 Paste
+          </button>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={() => {
+              setHwidDigits("");
+              setCustomer("");
+              setBatch(null);
+              setNotice("");
+              setError("");
+            }}
+          >
+            Clear
+          </button>
+        </div>
+        <p className="hint">
+          {deviceFree
+            ? "No device recorded: the key activates on whichever computer enters it first."
+            : hwid
+              ? `Will be bound to ${hwid}`
+              : "Paste the HWID from the customer's activation screen."}
+        </p>
+
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={deviceFree}
+            onChange={(event) => {
+              setDeviceFree(event.target.checked);
+              if (event.target.checked) setError("");
+            }}
+          />
+          <span>
+            <b>No device ID — any computer can use this key</b>
+            <span className="hint" style={{ marginTop: 2 }}>
+              Off by default and the safer choice. Turn on only when the customer has not opened
+              the app yet.
+            </span>
+          </span>
+        </label>
+
+        <button type="submit" className="btn btn-primary" style={{ marginTop: 14, width: "100%" }} disabled={!canGenerate}>
+          {busy ? "Working…" : `Generate ${count} ${count === 1 ? "key" : "keys"}`}
+        </button>
+
+        {notice ? <p className="ok-note" style={{ marginTop: 12 }}>{notice}</p> : null}
+        {error ? <p className="error" style={{ marginTop: 12 }}>{error}</p> : null}
+
+        <p className="hint" style={{ marginTop: 12 }}>
+          Each key is signed with the seller key and carries its own duration (and the device ID
+          when bound), so the customer pastes it and presses Activate — no key file, no lookup.
+        </p>
+      </form>
+
+      {batch ? (
+        <section className="card" aria-live="polite">
+          <h2 className="section-title">Newly generated / ថ្មីៗ</h2>
+          {batch.keys.map((entry, index) => (
+            <div key={entry.key} style={{ marginTop: index ? 12 : 0 }}>
+              <code className="key-block">{entry.key}</code>
+              <div className="meta">
+                <span><b>Plan:</b> {batch.duration}</span>
+                <span><b>Device:</b> {batch.hwid || "not bound"}</span>
+                {batch.customer ? <span><b>Customer:</b> {batch.customer}</span> : null}
+              </div>
+              <div className="row" style={{ marginTop: 6 }}>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={async () => {
+                    if (await copyText(entry.key)) flash(`k-${index}`);
+                  }}
+                >
+                  {copied === `k-${index}` ? "✔ Copied" : "Copy key"}
+                </button>
+              </div>
+            </div>
+          ))}
+
+          <div className="row" style={{ marginTop: 12 }}>
+            <button
+              type="button"
+              className="btn btn-ok"
+              onClick={async () => {
+                if (await copyText(batch.keys.map((entry) => entry.key).join("\n"))) flash("all");
+              }}
+            >
+              {copied === "all" ? "✔ Copied" : "Copy Key"}
+            </button>
             <button
               type="button"
               className="btn btn-primary"
-              style={{ marginTop: 14, width: "100%" }}
-              onClick={generate}
-              disabled={!canGenerate}
+              onClick={async () => {
+                if (await copyText(batch.message)) flash("msg");
+              }}
             >
-              {busy ? "Generating…" : "Generate Key ($10 Lifetime)"}
+              {copied === "msg" ? "✔ Copied" : "Copy Message"}
             </button>
-            {status ? <p className="ok-note" style={{ marginTop: 12 }}>{status}</p> : null}
-            {error ? <p className="error" style={{ marginTop: 12 }}>{error}</p> : null}
-          </section>
+          </div>
+          <div className="row" style={{ marginTop: 10 }}>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={async () => {
+                if (await copyText(batch.hwid || "not bound")) flash("hwid");
+              }}
+            >
+              {copied === "hwid" ? "✔ Copied" : "Copy Device ID"}
+            </button>
+            <a
+              className="btn btn-ghost btn-sm"
+              href={`https://wa.me/?text=${encodeURIComponent(batch.message)}`}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Send
+            </a>
+          </div>
+        </section>
+      ) : null}
 
-          {result ? (
-            <section className="card" aria-live="polite">
-              <h2 className="section-title">License key / កូដអាជ្ញាបណ្ណ</h2>
-              <code className="key-block">{result.key}</code>
-              <div className="meta">
-                <span>
-                  <b>Device:</b> {result.hwid}
-                </span>
-                <span>
-                  <b>Plan:</b> $10 · lifetime
-                </span>
-                {result.note ? (
-                  <span>
-                    <b>Customer:</b> {result.note}
-                  </span>
-                ) : null}
-              </div>
-
-              <div className="row" style={{ marginTop: 12 }}>
-                <button
-                  type="button"
-                  className="btn btn-ok"
-                  onClick={async () => {
-                    if (await copyText(result.key)) flashCopied("key");
-                  }}
-                >
-                  {copied === "key" ? "✔ Copied" : "Copy Key"}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  onClick={async () => {
-                    if (await copyText(result.message)) flashCopied("message");
-                  }}
-                >
-                  {copied === "message" ? "✔ Copied" : "Copy Message"}
-                </button>
-              </div>
-              <div className="row" style={{ marginTop: 10 }}>
-                <button
-                  type="button"
-                  className="btn btn-ghost btn-sm"
-                  onClick={async () => {
-                    if (await copyText(result.hwid)) flashCopied("hwid");
-                  }}
-                >
-                  {copied === "hwid" ? "✔ Copied" : "Copy Device ID"}
-                </button>
-                <a
-                  className="btn btn-ghost btn-sm"
-                  href={`https://wa.me/?text=${encodeURIComponent(result.message)}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  Send
-                </a>
-              </div>
-            </section>
-          ) : null}
-
-          {history.length > 0 ? (
-            <section className="card card-tight">
-              <h2 className="section-title">Recent keys / ថ្មីៗ</h2>
-              <ul className="list">
-                {history.map((entry) => (
-                  <li key={`${entry.at}-${entry.key.slice(-8)}`} className="list-item">
-                    <div className="list-head">
-                      <span>{entry.hwid}</span>
-                      <span>{new Date(entry.at).toLocaleString()}</span>
-                    </div>
-                    <span className="list-key">{entry.key}</span>
-                    <div className="row" style={{ marginTop: 2 }}>
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm"
-                        onClick={() => void copyText(entry.key)}
-                      >
-                        Copy key
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm"
-                        onClick={() => void copyText(entry.message)}
-                      >
-                        Copy message
-                      </button>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                style={{ marginTop: 10, width: "100%" }}
-                onClick={() => {
-                  setHistory([]);
-                  try {
-                    localStorage.removeItem(HISTORY_STORAGE);
-                  } catch {
-                    /* ignore */
-                  }
-                }}
-              >
-                Clear history
-              </button>
-            </section>
-          ) : null}
-        </>
-      )}
+      {history.length > 0 ? (
+        <section className="card card-tight">
+          <h2 className="section-title">Recent keys / ថ្មីៗ</h2>
+          <ul className="list">
+            {history.slice(0, 10).map((entry) => (
+              <li key={entry.at} className="list-item">
+                <div className="list-head">
+                  <span>{entry.hwid || "not bound"}</span>
+                  <span>{new Date(entry.at).toLocaleString()}</span>
+                </div>
+                <div className="list-head">
+                  <span>{entry.keys.length} × {entry.duration}</span>
+                  {entry.customer ? <span>{entry.customer}</span> : null}
+                </div>
+                <span className="list-key">{entry.keys.map((item) => item.key).join("\n")}</span>
+                <div className="row" style={{ marginTop: 2 }}>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => void copyText(entry.keys.map((item) => item.key).join("\n"))}
+                  >
+                    Copy key
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => void copyText(entry.message)}
+                  >
+                    Copy message
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            style={{ marginTop: 10, width: "100%" }}
+            onClick={() => {
+              setHistory([]);
+              try {
+                localStorage.removeItem(HISTORY_STORAGE);
+              } catch {
+                /* ignore */
+              }
+            }}
+          >
+            Clear history
+          </button>
+        </section>
+      ) : null}
 
       <p className="footer">
-        Keys are signed offline and verified by the app — no customer data leaves this server.
+        Keys are signed offline and verified inside the app. No customer data is stored on the
+        server.
         <br />
         កូដត្រូវបានចុះហត្ថលេខាដោយសុវត្ថិភាព ហើយផ្ទៀងផ្ទាត់នៅក្នុងកម្មវិធីផ្ទាល់។
       </p>

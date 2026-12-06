@@ -36,6 +36,41 @@ export const HWID_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 export const LIFETIME_TOKEN = "unlimited";
 
 /**
+ * The durations the app understands, in the order the admin lists them.
+ * Every token is one `normalize_type()` accepts on the Python side, and none is
+ * longer than the 12 characters a signed payload can carry.
+ */
+export const DURATION_OPTIONS = [
+  { token: "unlimited", label: "Lifetime — never expires", labelKm: "ប្រើបានរហូត" },
+  { token: "1y", label: "1 year", labelKm: "១ ឆ្នាំ" },
+  { token: "3m", label: "3 months", labelKm: "៣ ខែ" },
+  { token: "1m", label: "1 month", labelKm: "១ ខែ" },
+  { token: "2w", label: "2 weeks", labelKm: "២ សប្តាហ៍" },
+  { token: "1w", label: "1 week", labelKm: "១ សប្តាហ៍" },
+] as const;
+
+const CUSTOM_KIND = /^(\d{1,4})(d|w|m|y)$/;
+
+/** A token we are willing to sign, or null when it is not a duration. */
+export function canonicalKind(raw: string): string | null {
+  const token = String(raw || "").trim().toLowerCase();
+  if (!token || token.length > 12) return null;
+  if (DURATION_OPTIONS.some((option) => option.token === token)) return token;
+  return CUSTOM_KIND.test(token) ? token : null;
+}
+
+/** Human label for a token, used on the issued-key cards. */
+export function durationLabel(token: string): string {
+  const preset = DURATION_OPTIONS.find((option) => option.token === token);
+  if (preset) return preset.label;
+  const match = CUSTOM_KIND.exec(token);
+  if (!match) return token;
+  const unit = { d: "day", w: "week", m: "month", y: "year" }[match[2] as "d" | "w" | "m" | "y"];
+  const count = Number(match[1]);
+  return `${count} ${unit}${count === 1 ? "" : "s"}`;
+}
+
+/**
  * Ed25519 public key compiled into KH Media Studio
  * (`services/license_public_key.py`). Used only to refuse to hand out keys the
  * app would reject — it is public, safe to keep in the repo.
@@ -180,20 +215,31 @@ export function activationMessage(opts: {
   key: string;
   hwid: string;
   note?: string;
+  duration?: string;
+  /** Omitted for anything that is not the $10 lifetime plan. */
+  priceUsd?: number;
 }): string {
   const lines = [
-    "KH Media Studio — $10 Lifetime licence / អាជ្ញាបណ្ណប្រើបានរហូត",
+    "KH Media Studio — licence / អាជ្ញាបណ្ណ",
+    `Plan / គម្រោង: ${opts.duration || "Lifetime"}${
+      opts.priceUsd ? ` — $${opts.priceUsd}` : ""
+    }`,
   ];
   if (opts.note) lines.push(`Customer / អតិថិជន: ${opts.note}`);
   lines.push(
-    `Device ID / លេខឧបករណ៍: ${opts.hwid}`,
-    `Key / កូដ: ${opts.key}`,
+    opts.hwid
+      ? `Device ID / លេខឧបករណ៍: ${opts.hwid}`
+      : "Device ID / លេខឧបករណ៍: not bound — activates on the first computer that uses it"
+  );
+  const many = opts.key.includes("\n");
+  lines.push(
+    many ? `Keys / កូដ:\n${opts.key}` : `Key / កូដ: ${opts.key}`,
     "",
     "1) Open KH Media Studio / បើកកម្មវិធី",
     "2) Tap “I already have a licence key” / ចុច «ខ្ញុំមានកូដអាជ្ញាបណ្ណរួចហើយ»",
     "3) Paste the key and activate / បិទភ្ជាប់កូដ ហើយធ្វើឱ្យសកម្ម",
     "",
-    "The key never expires and is bound to this device / កូដនេះមិនផុតកំណត់ និងភ្ជាប់នឹងឧបករណ៍នេះ។"
+    "The key is verified offline, so no internet is needed to activate / កូដត្រូវផ្ទៀងផ្ទាត់នៅក្នុងកម្មវិធីផ្ទាល់។"
   );
   return lines.join("\n");
 }

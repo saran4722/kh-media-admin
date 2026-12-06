@@ -1,9 +1,45 @@
 # KH Media Studio — mobile key admin
 
 A single-page web admin for issuing **$10 lifetime** licence keys from a phone.
+The layout is the same dashboard as KH Media Studio's desktop `/admin` page —
+four counters, the generate form (*Sold package*, *Duration*, *How many*,
+*Customer name*, *Hardware ID*, *No device ID*), and a *Newly generated* panel —
+rebuilt mobile-first and behind `ADMIN_PASSWORD`.
+
 Paste the customer's Device ID, tap **Generate**, copy the key, send it in
 Telegram/Messenger. The customer pastes it into KH Media Studio and the app
 unlocks — no server, no key file, no follow-up step.
+
+![Phone preview](docs/preview-phone.png)
+
+## Counters and history: stateless, on purpose
+
+KH Media Studio activates **offline**, so no server anywhere can learn whether a
+key was activated, on how many machines, or when it expires. That is why this
+app has **no database**:
+
+| Panel | Where the numbers come from | Shared between devices? |
+|---|---|---|
+| The four counters | keys issued **in this browser**, read from `localStorage` | no |
+| *Newly generated* | the last batch, in memory | no |
+| *Recent keys* | this browser's history, last 40 batches, `localStorage` | no |
+
+So: if you generate on your phone and later open the app on a laptop, the laptop
+starts at zero — the keys themselves are still valid, only the counters are
+local. That is a deliberate trade: nothing to host, nothing to leak, nothing to
+pay for, and the signing key is the only secret.
+
+If you later want real, cross-device numbers (e.g. "how many of the 40 keys I
+sold were actually activated"), that needs a database **plus** a reporting step:
+
+1. add a store (Vercel Postgres / KV / Upstash) and write one row per issued key
+   in `app/api/issue/route.ts` — that alone gives you accurate *issued* counts;
+2. *activated* counts additionally need the desktop app to call a
+   `POST /api/claim` endpoint on first activation (that is a change to
+   KH Media Studio itself, and it makes activation need the internet once).
+
+Until then, treat the counters as "keys I made from this phone", and keep the
+history list as your ledger (it survives reloads, not reinstall).
 
 ## How the key works (and why this admin is enough)
 
@@ -80,23 +116,33 @@ git ls-files | grep -E "\.env|\.pem" || echo "no secrets staged"
 ## Using it from the phone
 
 1. Unlock with `ADMIN_PASSWORD` (kept in the browser tab only).
-2. Paste the customer's Device ID (`HWID-XXXX-XXXX-XXXX`) — the field formats it
-   automatically; **Paste** reads it from the clipboard.
-3. Optionally add a customer note.
-4. **Generate Key ($10 Lifetime)** → **Copy Key** or **Copy Message** (the
-   message already contains the device ID and the 3 activation steps, in English
-   and Khmer).
-5. Recent keys stay in this browser's local storage for quick re-copying.
+2. **Sold package** is fixed to `$10 — Lifetime access`; **Duration** defaults to
+   Lifetime (`unlimited`) and can be narrowed to `1y / 3m / 1m / 2w / 1w` or a
+   custom token such as `10d`, `90d`, `6m`, `2y`. The token travels inside the
+   signed payload, so the app knows the length without asking a server.
+3. **How many** mints a batch (1–20) in one tap; every key gets its own serial.
+4. **Customer name** is copied into the message — it is never sent anywhere else.
+5. Paste the customer's Device ID (`HWID-XXXX-XXXX-XXXX`) — the field formats it
+   automatically; **Paste** reads it from the clipboard. Or tick **No device ID**
+   to issue a key that binds to the first computer that uses it.
+6. **Generate** → **Copy Key**, **Copy Message** (already contains plan, device
+   ID and the 3 activation steps in English and Khmer), **Copy Device ID**, or
+   **Send** to WhatsApp.
+7. Recent keys stay in this browser's local storage for quick re-copying.
 
 ## Layout
 
 ```
-app/page.tsx              mobile UI (password gate, HWID, generate, copy)
-app/api/issue/route.ts    POST: password check → HWID check → sign → JSON
+app/page.tsx              mobile UI: counters, generate form, newly generated, history
+app/api/issue/route.ts    POST: password → HWID → duration → sign batch → JSON
 app/api/health/route.ts   deployment readiness, no secrets
 lib/license.ts            payload packing + Ed25519 signing (ports signed_keys.py)
 ```
 
 `lib/license.ts` mirrors `vocalstudio-backend/services/signed_keys.py` byte for
-byte: version `1`, flags `0x01` (HWID), key token `unlimited`, 12-symbol HWID
-packed into 8 bytes, 64-byte Ed25519 signature, unpadded base64url.
+byte: version `1`, flags `0x01` (HWID), duration token (`unlimited`, `30d`, …),
+12-symbol HWID packed into 8 bytes, 64-byte Ed25519 signature, unpadded base64url.
+
+`POST /api/issue` body: `{ password, hwid?, noDeviceId?, kind?, count?, customer? }`.
+Answers `200 { ok, keys[], message, duration }`, `401` wrong password, `422` bad
+device id / duration, `429` throttled, `500` not configured / key mismatch.
