@@ -410,3 +410,13 @@ select.input:disabled {
   font-weight: 650;
   color: var(--text);
 }
+
+/* HWID block while "No device ID" is on: visible, greyed, out of the way. */
+.field-locked {
+  opacity: 0.45;
+  filter: saturate(0.6);
+}
+
+.field-locked .input {
+  cursor: not-allowed;
+}

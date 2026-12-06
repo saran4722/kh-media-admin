@@ -74,7 +74,7 @@ export default function AdminPage() {
   const [password, setPassword] = useState("");
   const [unlocked, setUnlocked] = useState(false);
   const [hwidDigits, setHwidDigits] = useState("");
-  const [deviceFree, setDeviceFree] = useState(false);
+  const [deviceFree, setDeviceFree] = useState(true);
   const [duration, setDuration] = useState<string>(DURATION_OPTIONS[0].token);
   const [customDuration, setCustomDuration] = useState("");
   const [count, setCount] = useState(1);
@@ -386,55 +386,7 @@ export default function AdminPage() {
           autoComplete="off"
         />
 
-        <label className="label" htmlFor="hwid" style={{ marginTop: 12 }}>
-          Hardware ID (HWID) <span className="label-km">/ លេខឧបករណ៍</span>
-        </label>
-        <input
-          id="hwid"
-          className="input input-mono"
-          value={hwidDigits}
-          maxLength={14}
-          onChange={(event) => setHwidDigits(formatHwid(event.target.value))}
-          placeholder={deviceFree ? "left empty on purpose" : "HWID-XXXX-XXXX-XXXX"}
-          spellCheck={false}
-          autoComplete="off"
-          autoCapitalize="characters"
-          disabled={deviceFree}
-        />
-        <div className="row" style={{ marginTop: 8 }}>
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
-            onClick={async () => {
-              const text = await navigator.clipboard.readText().catch(() => "");
-              if (text) setHwidDigits(formatHwid(text));
-            }}
-          >
-            📋 Paste
-          </button>
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
-            onClick={() => {
-              setHwidDigits("");
-              setCustomer("");
-              setBatch(null);
-              setNotice("");
-              setError("");
-            }}
-          >
-            Clear
-          </button>
-        </div>
-        <p className="hint">
-          {deviceFree
-            ? "No device recorded: the key activates on whichever computer enters it first."
-            : hwid
-              ? `Will be bound to ${hwid}`
-              : "Paste the HWID from the customer's activation screen."}
-        </p>
-
-        <label className="check">
+        <label className="check" style={{ marginTop: 14 }}>
           <input
             type="checkbox"
             checked={deviceFree}
@@ -444,13 +396,67 @@ export default function AdminPage() {
             }}
           />
           <span>
-            <b>No device ID — any computer can use this key</b>
+            <b>No device ID — works on any computer</b>
             <span className="hint" style={{ marginTop: 2 }}>
-              Off by default and the safer choice. Turn on only when the customer has not opened
-              the app yet.
+              On by default: press Generate and send, nothing else needed. Untick only to lock the
+              key to one machine.
             </span>
           </span>
         </label>
+
+        <div className={deviceFree ? "field-locked" : ""} style={{ marginTop: 12 }}>
+          <label className="label" htmlFor="hwid">
+            Hardware ID (HWID) <span className="label-km">/ លេខឧបករណ៍</span>
+          </label>
+          <input
+            id="hwid"
+            className="input input-mono"
+            value={hwidDigits}
+            maxLength={14}
+            onChange={(event) => setHwidDigits(formatHwid(event.target.value))}
+            placeholder={deviceFree ? "not needed" : "HWID-XXXX-XXXX-XXXX"}
+            spellCheck={false}
+            autoComplete="off"
+            autoCapitalize="characters"
+            disabled={deviceFree}
+          />
+          <div className="row" style={{ marginTop: 8 }}>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              disabled={deviceFree}
+              onClick={async () => {
+                const text = await navigator.clipboard.readText().catch(() => "");
+                if (text) {
+                  setHwidDigits(formatHwid(text));
+                  setDeviceFree(false);
+                }
+              }}
+            >
+              📋 Paste device ID
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => {
+                setHwidDigits("");
+                setCustomer("");
+                setBatch(null);
+                setNotice("");
+                setError("");
+              }}
+            >
+              Clear
+            </button>
+          </div>
+          <p className="hint">
+            {deviceFree
+              ? "The key activates on whichever computer enters it first — hot-swappable between machines."
+              : hwid
+                ? `Will be bound to ${hwid}`
+                : "Paste the HWID from the customer's activation screen."}
+          </p>
+        </div>
 
         <button type="submit" className="btn btn-primary" style={{ marginTop: 14, width: "100%" }} disabled={!canGenerate}>
           {busy ? "Working…" : `Generate ${count} ${count === 1 ? "key" : "keys"}`}

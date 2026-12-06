@@ -122,9 +122,10 @@ git ls-files | grep -E "\.env|\.pem" || echo "no secrets staged"
    signed payload, so the app knows the length without asking a server.
 3. **How many** mints a batch (1–20) in one tap; every key gets its own serial.
 4. **Customer name** is copied into the message — it is never sent anywhere else.
-5. Paste the customer's Device ID (`HWID-XXXX-XXXX-XXXX`) — the field formats it
-   automatically; **Paste** reads it from the clipboard. Or tick **No device ID**
-   to issue a key that binds to the first computer that uses it.
+5. **No device ID is on by default** — press Generate and the key works on whichever
+   computer enters it first, so one tap is enough. For a locked key, untick it and
+   paste the customer's Device ID (`HWID-XXXX-XXXX-XXXX`, auto-formatted; **Paste
+   device ID** reads it from the clipboard and unticks the box for you).
 6. **Generate** → **Copy Key**, **Copy Message** (already contains plan, device
    ID and the 3 activation steps in English and Khmer), **Copy Device ID**, or
    **Send** to WhatsApp.
