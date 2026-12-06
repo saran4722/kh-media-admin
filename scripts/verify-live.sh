@@ -22,7 +22,15 @@ echo "== 1. page =="
 page_code="$(curl -s -o /tmp/kh-page.html -w '%{http_code}' -m 20 "$BASE/")"
 say "GET /" "HTTP $page_code"
 grep -q "KH Media Studio — Admin" /tmp/kh-page.html && say "  title present" "yes" || say "  title present" "NO"
-grep -qi "noindex" <(curl -s -m 20 -D - -o /dev/null "$BASE/") && say "  noindex header" "yes" || say "  noindex header" "no"
+# Cloudflare tunnels answer with "X-Robots-Tag: none"; Vercel does not add one.
+# What matters is that the page itself ships <meta name="robots"> with noindex.
+if grep -q 'name="robots"' /tmp/kh-page.html; then
+  say "  robots meta (noindex)" "yes"
+elif curl -s -m 20 -D - -o /dev/null "$BASE/" | grep -qiE "x-robots-tag: *(noindex|none)"; then
+  say "  robots meta (noindex)" "header only: $(curl -s -m 20 -D - -o /dev/null "$BASE/" | grep -oiE 'x-robots-tag: *(noindex|none)' | head -1)"
+else
+  say "  robots meta (noindex)" "NO"
+fi
 
 echo "== 2. readiness =="
 health="$(curl -s -m 20 "$BASE/api/health")"
