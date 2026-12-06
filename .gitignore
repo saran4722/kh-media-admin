@@ -20,6 +20,10 @@ next-env.d.ts
 .netlify/
 .wrangler/
 
+# ---- Local tunnel helper (downloaded binary, never in git) ----
+cloudflared.exe
+cloudflared
+
 # ---- Logs, OS junk, editor files ----
 *.log
 npm-debug.log*
